@@ -92,6 +92,8 @@
       position: relative;
     }
 
+    #nextCanvas { display: block; margin: 0 auto; }
+
     /* 조작 안내 */
     .controls {
       font-size: 12px;
@@ -120,6 +122,14 @@
       <div class="value" id="scoreDisplay">0</div>
     </div>
     <div class="panel-box">
+      <h3>최고 점수</h3>
+      <div class="value" id="highScoreDisplay">0</div>
+    </div>
+    <div class="panel-box">
+      <h3>다음 블록</h3>
+      <canvas id="nextCanvas" width="120" height="90"></canvas>
+    </div>
+    <div class="panel-box">
       <h3>레벨</h3>
       <div class="value" id="levelDisplay">1</div>
     </div>
@@ -132,6 +142,7 @@
       ← → 이동<br>
       ↑ 회전<br>
       ↓ 빠르게<br>
+      Space 즉시 낙하<br>
     </div>
   </div>
 
@@ -195,6 +206,44 @@ let linesCleared = 0;
 let gameOver     = false;
 let lastTime     = 0;
 let dropInterval = 1000;        // ms — 자동 하강 간격 (레벨에 따라 줄어듦)
+let nextPiece    = null;        // 다음에 나올 블록
+let highScore    = 0;           // 브라우저에 저장되는 최고 점수
+let frameId      = 0;           // 재시작할 때 이전 게임 루프를 취소하기 위한 번호
+const HIGH_SCORE_KEY = 'tetrisHighScore';
+const nextCanvas = document.getElementById('nextCanvas');
+const nextCtx    = nextCanvas.getContext('2d');
+
+// 저장된 최고 점수를 읽는다. 저장소를 쓸 수 없으면 0으로 시작한다.
+function loadHighScore() {
+  try { highScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY), 10) || 0; }
+  catch (e) { highScore = 0; }
+}
+
+// 현재 점수가 최고 점수보다 높으면 갱신하고 저장한다.
+function saveHighScore() {
+  if (score <= highScore) return;
+  highScore = score;
+  try { localStorage.setItem(HIGH_SCORE_KEY, String(highScore)); } catch (e) {}
+}
+
+// 다음 블록을 작은 캔버스 가운데에 그린다.
+function drawNext() {
+  nextCtx.fillStyle = '#1e293b';
+  nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+  if (!nextPiece) return;
+  const s = 24, shape = nextPiece.shape;
+  const ox = (nextCanvas.width - shape[0].length * s) / 2;
+  const oy = (nextCanvas.height - shape.length * s) / 2;
+  for (let r = 0; r < shape.length; r++) {
+    for (let c = 0; c < shape[r].length; c++) {
+      if (!shape[r][c]) continue;
+      nextCtx.fillStyle = nextPiece.color;
+      nextCtx.fillRect(ox + c * s, oy + r * s, s - 1, s - 1);
+      nextCtx.fillStyle = 'rgba(255,255,255,0.2)';
+      nextCtx.fillRect(ox + c * s, oy + r * s, s - 1, 3);
+    }
+  }
+}
 
 // ============================================================
 //  ■ 단일 블록 그리기 헬퍼 — 이미 완성되어 있습니다
@@ -214,135 +263,81 @@ function drawBlock(x, y, color) {
   ctx.fillRect(x * BLOCK_SIZE, y * BLOCK_SIZE, BLOCK_SIZE - 1, 4);
 }
 
-// ============================================================
-//  TODO 1: initBoard()
-//  ─────────────────────────────────────────────────────────
-//  보드를 초기화합니다.
-//  board 변수를 ROWS × COLS 크기의 2D 배열로 만들고,
-//  모든 칸을 null 로 채워주세요.
-//
-//  힌트:
-//    board = [];
-//    for (ROWS 만큼 반복) {
-//      board에 null이 COLS개인 배열을 push
-//    }
-// ============================================================
+// 각 행이 독립적인 배열이 되도록 빈 게임판을 만든다.
 function initBoard() {
-  // TODO: 여기에 구현하세요
-
+  board = [];
+  for (let r = 0; r < ROWS; r++) board.push(new Array(COLS).fill(null));
 }
 
-// ============================================================
-//  TODO 2: createPiece()
-//  ─────────────────────────────────────────────────────────
-//  새 블록을 생성해서 currentPiece에 할당합니다.
-//  PIECE_TYPES 중 랜덤으로 하나를 선택하고,
-//  x 는 보드 중앙, y 는 0 으로 설정하세요.
-//
-//  반환(또는 할당)할 객체 형태:
-//    { shape: SHAPES[type], color: COLORS[type], x: ..., y: 0 }
-//
-//  힌트:
-//    const type = PIECE_TYPES[ Math.floor(Math.random() * PIECE_TYPES.length) ];
-//    중앙 x = Math.floor((COLS - shape[0].length) / 2)
-// ============================================================
+// 일곱 종류에서 하나를 뽑고, 회전해도 원본 모양은 바뀌지 않게 복사한다.
+function randomPiece() {
+  const type = PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)];
+  const shape = SHAPES[type].map(row => row.slice());
+  return { type, shape, color: COLORS[type], x: Math.floor((COLS - shape[0].length) / 2), y: 0 };
+}
+
+// 미리 뽑아 둔 다음 블록을 꺼내 맨 위 중앙에 놓고, 자리가 없으면 게임을 끝낸다.
 function createPiece() {
-  // TODO: 여기에 구현하세요
-
+  currentPiece = nextPiece || randomPiece();
+  nextPiece = randomPiece();
+  drawNext();
+  if (isCollision(currentPiece, 0, 0)) {
+    currentPiece = null;
+    showGameOver();
+  }
 }
 
-// ============================================================
-//  TODO 3: isCollision(piece, dx, dy)
-//  ─────────────────────────────────────────────────────────
-//  piece 를 (dx, dy) 만큼 이동했을 때 충돌이 발생하면 true,
-//  아니면 false 를 반환합니다.
-//
-//  검사해야 할 충돌 3가지:
-//    ① 왼쪽·오른쪽 벽 (x < 0 또는 x >= COLS)
-//    ② 바닥         (y >= ROWS)
-//    ③ 다른 블록    (board[y][x] !== null)
-//
-//  힌트:
-//    piece.shape 을 이중 for 로 순회하면서
-//    값이 1인 칸의 실제 보드 좌표 = (piece.x + col + dx, piece.y + row + dy)
-// ============================================================
+// 이동할 위치의 실제 블록 칸만 검사해 벽·바닥·쌓인 블록과의 충돌을 찾는다.
 function isCollision(piece, dx, dy) {
-  // TODO: 여기에 구현하세요
-
+  for (let r = 0; r < piece.shape.length; r++) {
+    for (let c = 0; c < piece.shape[r].length; c++) {
+      if (!piece.shape[r][c]) continue;
+      const x = piece.x + c + dx, y = piece.y + r + dy;
+      if (x < 0 || x >= COLS || y < 0 || y >= ROWS || board[y][x] !== null) return true;
+    }
+  }
+  return false;
 }
 
-// ============================================================
-//  TODO 4: rotate(shape)
-//  ─────────────────────────────────────────────────────────
-//  2D 배열 shape 을 90도 시계 방향으로 회전한 새 배열을 반환합니다.
-//
-//  원리:
-//    회전 후 [row][col] = 원래 [rows-1-col][row]
-//    또는 전치(transpose) 후 각 행을 뒤집기
-//
-//  예시 (T 블록):
-//    입력:  [[0,1,0],[1,1,1]]
-//    출력:  [[1,0],[1,1],[1,0]]
-//
-//  힌트:
-//    const rows = shape.length, cols = shape[0].length;
-//    결과 배열 크기는 cols × rows (가로·세로 뒤바뀜)
-// ============================================================
+// 원래 모양을 건드리지 않고 시계 방향으로 90도 회전한 새 배열을 반환한다.
 function rotate(shape) {
-  // TODO: 여기에 구현하세요
-
+  const result = [];
+  for (let c = 0; c < shape[0].length; c++) {
+    const row = [];
+    for (let r = shape.length - 1; r >= 0; r--) row.push(shape[r][c]);
+    result.push(row);
+  }
+  return result;
 }
 
-// ============================================================
-//  TODO 5: placePiece()
-//  ─────────────────────────────────────────────────────────
-//  currentPiece 를 board 에 고정시킵니다.
-//  shape 배열을 순회하며 값이 1인 칸을
-//  board[y][x] = currentPiece.color 로 설정하세요.
-// ============================================================
+// 더 내려갈 수 없는 블록의 색을 게임판의 해당 칸에 기록한다.
 function placePiece() {
-  // TODO: 여기에 구현하세요
-
+  const { shape, x, y, color } = currentPiece;
+  for (let r = 0; r < shape.length; r++) {
+    for (let c = 0; c < shape[r].length; c++) {
+      if (shape[r][c]) board[y + r][x + c] = color;
+    }
+  }
 }
 
-// ============================================================
-//  TODO 6: clearLines()
-//  ─────────────────────────────────────────────────────────
-//  board 에서 모든 칸이 채워진 행(row)을 제거하고
-//  위의 행들을 아래로 내려옵니다. 점수도 계산해주세요.
-//
-//  점수 계산 예시 (1줄=100, 2줄=300, 3줄=500, 4줄=800):
-//    const points = [0, 100, 300, 500, 800];
-//    score += points[제거된 줄 수] * level;
-//
-//  힌트:
-//    가득 찬 행 = 모든 칸이 null 이 아닌 행
-//    제거 후: board.unshift(new Array(COLS).fill(null))  ← 맨 위에 빈 행 추가
-//
-//  linesCleared 와 level 도 갱신하세요.
-//    linesCleared += 제거한 줄 수;
-//    level = Math.floor(linesCleared / 10) + 1;
-//    dropInterval = Math.max(100, 1000 - (level - 1) * 100);
-// ============================================================
+// 가득 찬 줄을 함께 지우고, 승급 전 레벨을 곱해 점수를 계산한다.
 function clearLines() {
-  // TODO: 여기에 구현하세요
+  const remaining = board.filter(row => row.includes(null));
+  const count = ROWS - remaining.length;
+  if (count === 0) return;
+  board = remaining;
+  while (board.length < ROWS) board.unshift(new Array(COLS).fill(null));
 
+  const points = [0, 100, 300, 500, 800];
+  score += points[count] * level;
+  linesCleared += count;
+  level = Math.floor(linesCleared / 10) + 1;
+  dropInterval = Math.max(100, 1000 - (level - 1) * 100);
+  updateUI();
 }
 
-// ============================================================
-//  TODO 7: draw()
-//  ─────────────────────────────────────────────────────────
-//  매 프레임 화면을 다시 그립니다.
-//
-//  순서:
-//    ① 배경 지우기 (ctx.fillStyle = '#0f172a' 후 fillRect 전체)
-//    ② board 를 순회하며 null 이 아닌 칸을 drawBlock 으로 그리기
-//    ③ currentPiece 가 있으면 shape 을 순회하며 그리기
-//
-//  이미 배경 지우기(①)는 아래에 작성되어 있습니다.
-// ============================================================
+// 배경과 격자를 지운 뒤 고정된 칸, 현재 블록 순서로 다시 그린다.
 function draw() {
-  // ① 배경 지우기 — 완성
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -362,120 +357,124 @@ function draw() {
     ctx.stroke();
   }
 
-  // TODO ②: board 고정 블록 그리기
-  //   for (let r = 0; r < ROWS; r++) {
-  //     for (let c = 0; c < COLS; c++) {
-  //       if (board[r][c]) drawBlock(c, r, board[r][c]);
-  //     }
-  //   }
-
-  // TODO ③: currentPiece 그리기
-  //   currentPiece.shape 의 값이 1인 칸을
-  //   drawBlock(currentPiece.x + col, currentPiece.y + row, currentPiece.color) 로 그리기
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (board[r][c] !== null) drawBlock(c, r, board[r][c]);
+    }
+  }
+  if (!currentPiece) return;
+  const { shape, x, y, color } = currentPiece;
+  for (let r = 0; r < shape.length; r++) {
+    for (let c = 0; c < shape[r].length; c++) {
+      if (shape[r][c]) drawBlock(x + c, y + r, color);
+    }
+  }
 }
 
-// ============================================================
-//  TODO 8: 키보드 입력 처리
-//  ─────────────────────────────────────────────────────────
-//  ArrowLeft  : 충돌 없으면 currentPiece.x -= 1
-//  ArrowRight : 충돌 없으면 currentPiece.x += 1
-//  ArrowDown  : 충돌 없으면 currentPiece.y += 1
-//               충돌이면  → placePiece() → clearLines() → createPiece()
-//                         → 새 블록도 충돌이면 gameOver = true
-//  ArrowUp    : rotate(currentPiece.shape) 후
-//               충돌 없으면 currentPiece.shape = 회전된 shape
-//               충돌이면 취소 (기존 shape 유지)
-// ============================================================
-document.addEventListener('keydown', (e) => {
-  if (gameOver) return;
-  if (!currentPiece) return;
-
-  switch (e.key) {
-    case 'ArrowLeft':
-      // TODO: 왼쪽 이동
-      break;
-
-    case 'ArrowRight':
-      // TODO: 오른쪽 이동
-      break;
-
-    case 'ArrowDown':
-      // TODO: 빠른 하강
-      break;
-
-    case 'ArrowUp':
-      // TODO: 블록 회전
-      break;
+// 한 칸 내리거나, 막혔으면 고정 → 줄 제거 → 다음 블록 생성 순서로 처리한다.
+function stepDown() {
+  if (!isCollision(currentPiece, 0, 1)) {
+    currentPiece.y++;
+    return;
   }
+  placePiece();
+  clearLines();
+  createPiece();
+}
 
-  draw();  // 이동 후 바로 화면 갱신
-});
+// 조작을 적용한다. 회전한 모양이 겹치면 원래 모양을 그대로 둔다.
+function handleAction(key) {
+  if (gameOver || !currentPiece) return;
+  switch (key) {
+    case 'ArrowLeft':
+      if (!isCollision(currentPiece, -1, 0)) currentPiece.x--;
+      break;
+    case 'ArrowRight':
+      if (!isCollision(currentPiece, 1, 0)) currentPiece.x++;
+      break;
+    case 'ArrowDown':
+      stepDown();
+      lastTime = performance.now();
+      break;
+    case 'ArrowUp': {
+      const shape = rotate(currentPiece.shape);
+      if (!isCollision({ ...currentPiece, shape }, 0, 0)) currentPiece.shape = shape;
+      break;
+    }
+    case ' ':
+      while (!isCollision(currentPiece, 0, 1)) currentPiece.y++;
+      stepDown();
+      lastTime = performance.now();
+      break;
+    default: return;
+  }
+  draw();
+}
 
-// ============================================================
-//  TODO 9: gameLoop(timestamp)
-//  ─────────────────────────────────────────────────────────
-//  requestAnimationFrame 으로 반복 호출되는 게임 루프입니다.
-//
-//  동작:
-//    1. gameOver 이면 리턴
-//    2. deltaTime = timestamp - lastTime
-//    3. deltaTime > dropInterval 이면:
-//       a. 충돌 없으면 currentPiece.y += 1
-//       b. 충돌이면:
-//          - placePiece()
-//          - clearLines()
-//          - createPiece()
-//          - 새 블록도 충돌이면 gameOver = true, 오버레이 표시
-//       c. lastTime = timestamp
-//    4. draw()
-//    5. requestAnimationFrame(gameLoop)
-// ============================================================
+// 게임 조작 키만 받아 페이지 스크롤 대신 블록을 움직인다.
+function handleKeyDown(e) {
+  if (gameOver || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) return;
+  if (e.key === ' ' && e.target.closest?.('button')) return;
+  e.preventDefault();
+  if (e.repeat && (e.key === ' ' || e.key === 'ArrowUp')) return;
+  handleAction(e.key);
+}
+document.addEventListener('keydown', handleKeyDown);
+
+// 현재 레벨의 낙하 간격이 지날 때 한 칸 내리고 다음 프레임을 예약한다.
 function gameLoop(timestamp) {
   if (gameOver) return;
-
-  // TODO: 여기에 구현하세요
-
-  draw();  // 일단 매 프레임 draw 는 실행되도록 유지
-  requestAnimationFrame(gameLoop);
+  if (timestamp - lastTime >= dropInterval) {
+    lastTime = timestamp;
+    stepDown();
+    draw();
+  }
+  if (!gameOver) frameId = requestAnimationFrame(gameLoop);
 }
 
-// ============================================================
-//  ■ UI 업데이트 헬퍼 — 이미 완성되어 있습니다
-// ============================================================
+// 점수, 최고 점수, 레벨, 누적 제거 줄 수를 화면과 맞춘다.
 function updateUI() {
+  saveHighScore();
   document.getElementById('scoreDisplay').textContent = score;
+  document.getElementById('highScoreDisplay').textContent = highScore;
   document.getElementById('levelDisplay').textContent = level;
   document.getElementById('linesDisplay').textContent = linesCleared;
 }
 
-// ============================================================
-//  ■ 게임 시작 / 재시작 — 이미 완성되어 있습니다
-// ============================================================
+// 이전 루프를 취소하고 빈 게임판, 0점, 레벨 1에서 새 게임을 시작한다.
 function startGame() {
+  cancelAnimationFrame(frameId);
   initBoard();
   score        = 0;
   level        = 1;
   linesCleared = 0;
   gameOver     = false;
   dropInterval = 1000;
-  lastTime     = 0;
+  nextPiece    = null;
+  lastTime     = performance.now();
 
   createPiece();
   updateUI();
 
   document.getElementById('overlay').classList.remove('show');
-  requestAnimationFrame(gameLoop);
+  draw();
+  frameId = requestAnimationFrame(gameLoop);
 }
 
 document.getElementById('restartBtn').addEventListener('click', startGame);
 
-// 게임 오버 시 오버레이 표시는 gameLoop 안에서 처리
-// 아래 함수를 호출해서 오버레이를 표시하세요:
+// 자동 낙하와 입력을 멈추고 다시 시작 버튼을 표시한다.
 function showGameOver() {
+  gameOver = true;
+  updateUI();
+  cancelAnimationFrame(frameId);
   document.getElementById('overlay').classList.add('show');
+  document.getElementById('restartBtn').focus({ preventScroll: true });
 }
 
 // 게임 시작!
+loadHighScore();
 startGame();
 </script>
 </body>
